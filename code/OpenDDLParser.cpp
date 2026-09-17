@@ -194,6 +194,7 @@ void OpenDDLParser::clear() {
     m_buffer.resize(0);
     delete m_context;
     m_context = nullptr;
+    m_stack.clear();
 }
 
 bool OpenDDLParser::validate() {
@@ -229,6 +230,7 @@ bool OpenDDLParser::parse() {
     while (pos < m_buffer.size()) {
         current = parseNextNode(current, end);
         if (current == nullptr) {
+            m_stack.clear();
             return false;
         }
         pos = current - &m_buffer[0];
@@ -335,9 +337,26 @@ char *OpenDDLParser::parseHeader(char *in, char *end) {
     return in;
 }
 
+namespace {
+// Upper bound for the nesting depth of structures. Every level of nesting
+// pushes one node onto the parser stack, so m_stack.size() is the current
+// depth plus one slot for the root node; without a bound deeply nested
+// input overflows the call stack.
+// 256 keeps several recursion frames per level well inside a default
+// thread stack, also under sanitizer builds with inflated frames.
+constexpr size_t MaxNestingDepth = 256;
+} // namespace
+
 char *OpenDDLParser::parseStructure(char *in, char *end) {
     if (nullptr == in || in == end) {
         return in;
+    }
+
+    if (m_stack.size() > MaxNestingDepth + 1) {
+        if (m_logCallback) {
+            m_logCallback(ddl_error_msg, "Maximum structure nesting depth exceeded.");
+        }
+        return nullptr;
     }
 
     bool error{false};
@@ -908,6 +927,9 @@ char *OpenDDLParser::parseProperty(char *in, char *end, Property **prop) {
                     (*prop)->m_ref = ref;
                 }
             }
+            if (nullptr == *prop) {
+                delete id;
+            }
         } else {
             delete id;
         }
@@ -919,7 +941,8 @@ char *OpenDDLParser::parseProperty(char *in, char *end, Property **prop) {
 char *OpenDDLParser::parseDataList(char *in, char *end, Value::ValueType type, Value **data,
         size_t &numValues, Reference **refs, size_t &numRefs) {
     *data = nullptr;
-    numValues = numRefs = 0;
+    numValues = 0;
+    numRefs = 0;
     if (nullptr == in || in == end) {
         return in;
     }
@@ -936,6 +959,7 @@ char *OpenDDLParser::parseDataList(char *in, char *end, Value::ValueType type, V
                 in = parseReference(in, end, names);
                 if (!names.empty()) {
                     Reference *ref = new Reference(names.size(), &names[0]);
+                    delete *refs;
                     *refs = ref;
                     numRefs = names.size();
                 }
