@@ -601,13 +601,13 @@ char *OpenDDLParser::parsePrimitiveDataType(char *in, char *end, Value::ValueTyp
     }
 
     bool ok(true);
-    if (*in == Grammar::OpenArrayToken[0]) {
+    if (in != end && *in == Grammar::OpenArrayToken[0]) {
         ok = false;
         ++in;
         char *start(in);
         while (in != end) {
             ++in;
-            if (*in == Grammar::CloseArrayToken[0]) {
+            if (in != end && *in == Grammar::CloseArrayToken[0]) {
                 len = ::atoi(start);
                 ok = true;
                 ++in;
@@ -696,17 +696,20 @@ char *OpenDDLParser::parseIntegerLiteral(char *in, char *end, Value **integer, V
 
     in = lookForNextToken(in, end);
     char *start(in);
-    while (!isSeparator(*in) && in != end) {
+    while (in != end && !isSeparator(*in)) {
         ++in;
     }
 
-    if (isNumeric(*start)) {
+    if (start != end && isNumeric(*start)) {
+        // The buffer is not NUL-terminated, so convert a bounded copy of the
+        // token instead of letting atoll/strtoull read past the end.
+        const std::string token(start, in);
 #ifdef OPENDDL_NO_USE_CPP11
-        const int64 value(atol(start)); // maybe not really 64bit as atoll is but exists without c++11
-        const uint64 uvalue(strtoul(start, nullptr, 10));
+        const int64 value(atol(token.c_str())); // maybe not really 64bit as atoll is but exists without c++11
+        const uint64 uvalue(strtoul(token.c_str(), nullptr, 10));
 #else
-        const int64 value(atoll(start));
-        const uint64 uvalue(strtoull(start, nullptr, 10));
+        const int64 value(atoll(token.c_str()));
+        const uint64 uvalue(strtoull(token.c_str(), nullptr, 10));
 #endif
         *integer = ValueAllocator::allocPrimData(integerType);
         switch (integerType) {
@@ -761,23 +764,26 @@ char *OpenDDLParser::parseFloatingLiteral(char *in, char *end, Value **floating,
         return in;
     }
 
-    if (isNumeric(*start)) {
-        ok = true;
-    } else {
-        if (*start == '-') {
-            if (isNumeric(*(start + 1))) {
+    if (start != end) {
+        if (isNumeric(*start)) {
+            ok = true;
+        } else if (*start == '-') {
+            if (start + 1 != end && isNumeric(*(start + 1))) {
                 ok = true;
             }
         }
     }
 
     if (ok) {
+        // The buffer is not NUL-terminated, so convert a bounded copy of the
+        // token instead of letting atof read past the end.
+        const std::string token(start, in);
         if (floatType == Value::ValueType::ddl_double) {
-            const double value(atof(start));
+            const double value(atof(token.c_str()));
             *floating = ValueAllocator::allocPrimData(Value::ValueType::ddl_double);
             (*floating)->setDouble(value);
         } else {
-            const float value((float)atof(start));
+            const float value((float)atof(token.c_str()));
             *floating = ValueAllocator::allocPrimData(Value::ValueType::ddl_float);
             (*floating)->setFloat(value);
         }

@@ -294,5 +294,43 @@ TEST_F( OpenDDLDefectsTest, invalid_normalizing ) {
     const bool ok( myParser.parse() );
     EXPECT_TRUE( ok );
 }
-    
+
+// Literals that end exactly at the end of an unterminated buffer must be
+// converted without reading past it, and keep their value.
+TEST_F( OpenDDLDefectsTest, LiteralAtEndOfBufferIsBounded ) {
+    std::vector<char> intToken{ '1', '2' };
+    Value *data = nullptr;
+    char *in = OpenDDLParser::parseIntegerLiteral( intToken.data(), intToken.data() + intToken.size(), &data );
+    ASSERT_NE( nullptr, data );
+    EXPECT_EQ( intToken.data() + intToken.size(), in );
+    EXPECT_EQ( 12, data->getInt32() );
+    delete data;
+
+    std::vector<char> floatToken{ '-', '2', '.', '5' };
+    data = nullptr;
+    in = OpenDDLParser::parseFloatingLiteral( floatToken.data(), floatToken.data() + floatToken.size(), &data );
+    ASSERT_NE( nullptr, data );
+    EXPECT_EQ( floatToken.data() + floatToken.size(), in );
+    EXPECT_EQ( -2.5f, data->getFloat() );
+    delete data;
+}
+
+// Truncated documents must not read past the end of the parser's buffer.
+// Run under AddressSanitizer to catch a regression.
+TEST_F( OpenDDLDefectsTest, TruncatedInputDoesNotReadPastEnd ) {
+    const char *inputs[] = {
+        "a{int32{1,2",
+        "Metric { int32 {12",
+        "a{int32{-",
+        "a{int32[3",
+        "a{float{1.5",
+        "a{double{-2.25",
+        "a{float{-",
+    };
+    for ( const char *input : inputs ) {
+        OpenDDLParser myParser( input, strlen( input ) );
+        myParser.parse();
+    }
+}
+
 END_ODDLPARSER_NS
