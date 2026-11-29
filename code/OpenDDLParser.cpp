@@ -896,7 +896,7 @@ char *OpenDDLParser::parseProperty(char *in, char *end, Property **prop) {
             } else if (isFloat(in, end)) {
                 in = parseFloatingLiteral(in, end, &primData);
                 createPropertyWithData(id, primData, prop);
-            } else if (isStringLiteral(*in)) { // string data
+            } else if (in != end && isStringLiteral(*in)) { // string data
                 in = parseStringLiteral(in, end, &primData);
                 createPropertyWithData(id, primData, prop);
             } else { // reference data
@@ -906,6 +906,8 @@ char *OpenDDLParser::parseProperty(char *in, char *end, Property **prop) {
                     Reference *ref = new Reference(names.size(), &names[0]);
                     (*prop) = new Property(id);
                     (*prop)->m_ref = ref;
+                } else {
+                    delete id;
                 }
             }
         } else {
@@ -944,7 +946,7 @@ char *OpenDDLParser::parseDataList(char *in, char *end, Value::ValueType type, V
                     in = parseIntegerLiteral(in, end, &current);
                 } else if (isFloat(in, end)) {
                     in = parseFloatingLiteral(in, end, &current);
-                } else if (isStringLiteral(*in)) {
+                } else if (in != end && isStringLiteral(*in)) {
                     in = parseStringLiteral(in, end, &current);
                 } else if (isHexLiteral(in, end)) {
                     in = parseHexaLiteral(in, end, &current);
