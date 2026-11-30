@@ -326,6 +326,13 @@ TEST_F( OpenDDLDefectsTest, TruncatedInputDoesNotReadPastEnd ) {
         "a{float{1.5",
         "a{double{-2.25",
         "a{float{-",
+        "a{int32",
+        "a{float ",
+        "a(key =",
+        "a{string{\"abc",
+        "a(k=\"v",
+        "a //",
+        "a //C",
     };
     for ( const char *input : inputs ) {
         OpenDDLParser myParser( input, strlen( input ) );

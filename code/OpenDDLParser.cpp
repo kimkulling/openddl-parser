@@ -406,7 +406,7 @@ char *OpenDDLParser::parseStructureBody(char *in, char *end, bool &error) {
     if (Value::ValueType::ddl_none != type) {
         // parse a primitive data type
         in = lookForNextToken(in, end);
-        if (*in == Grammar::OpenBracketToken[0]) {
+        if (in != end && *in == Grammar::OpenBracketToken[0]) {
             Reference *refs(nullptr);
             DataArrayList *dtArrayList(nullptr);
             Value *values(nullptr);
@@ -801,10 +801,10 @@ char *OpenDDLParser::parseStringLiteral(char *in, char *end, Value **stringData)
     in = lookForNextToken(in, end);
     size_t len(0);
     char *start(in);
-    if (*start == '\"') {
+    if (start != end && *start == '\"') {
         ++start;
         ++in;
-        while (*in != '\"' && in != end) {
+        while (in != end && *in != '\"') {
             ++in;
             ++len;
         }
@@ -812,7 +812,9 @@ char *OpenDDLParser::parseStringLiteral(char *in, char *end, Value **stringData)
         *stringData = ValueAllocator::allocPrimData(Value::ValueType::ddl_string, len);
         ::strncpy((char *)(*stringData)->m_data, start, len);
         (*stringData)->m_data[len] = '\0';
-        ++in;
+        if (in != end) {
+            ++in; // skip the closing quote
+        }
     }
 
     return in;
@@ -1028,7 +1030,7 @@ char *OpenDDLParser::parseDataArrayList(char *in, char *end, Value::ValueType ty
     }
 
     in = lookForNextToken(in, end);
-    if (*in == Grammar::OpenBracketToken[0]) {
+    if (in != end && *in == Grammar::OpenBracketToken[0]) {
         ++in;
         Value *currentValue(nullptr);
         Reference *refs(nullptr);
@@ -1050,9 +1052,11 @@ char *OpenDDLParser::parseDataArrayList(char *in, char *end, Value::ValueType ty
                     }
                 }
             }
-        } while (Grammar::CommaSeparator[0] == *in && in != end);
+        } while (in != end && Grammar::CommaSeparator[0] == *in);
         in = lookForNextToken(in, end);
-        ++in;
+        if (in != end) {
+            ++in;
+        }
     }
 
     return in;
