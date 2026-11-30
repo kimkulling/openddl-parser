@@ -406,7 +406,7 @@ char *OpenDDLParser::parseStructureBody(char *in, char *end, bool &error) {
     if (Value::ValueType::ddl_none != type) {
         // parse a primitive data type
         in = lookForNextToken(in, end);
-        if (*in == Grammar::OpenBracketToken[0]) {
+        if (in != end && *in == Grammar::OpenBracketToken[0]) {
             Reference *refs(nullptr);
             DataArrayList *dtArrayList(nullptr);
             Value *values(nullptr);
@@ -601,13 +601,13 @@ char *OpenDDLParser::parsePrimitiveDataType(char *in, char *end, Value::ValueTyp
     }
 
     bool ok(true);
-    if (*in == Grammar::OpenArrayToken[0]) {
+    if (in != end && *in == Grammar::OpenArrayToken[0]) {
         ok = false;
         ++in;
         char *start(in);
         while (in != end) {
             ++in;
-            if (*in == Grammar::CloseArrayToken[0]) {
+            if (in != end && *in == Grammar::CloseArrayToken[0]) {
                 len = ::atoi(start);
                 ok = true;
                 ++in;
@@ -696,17 +696,20 @@ char *OpenDDLParser::parseIntegerLiteral(char *in, char *end, Value **integer, V
 
     in = lookForNextToken(in, end);
     char *start(in);
-    while (!isSeparator(*in) && in != end) {
+    while (in != end && !isSeparator(*in)) {
         ++in;
     }
 
-    if (isNumeric(*start)) {
+    if (start != end && isNumeric(*start)) {
+        // The buffer is not NUL-terminated, so convert a bounded copy of the
+        // token instead of letting atoll/strtoull read past the end.
+        const std::string token(start, in);
 #ifdef OPENDDL_NO_USE_CPP11
-        const int64 value(atol(start)); // maybe not really 64bit as atoll is but exists without c++11
-        const uint64 uvalue(strtoul(start, nullptr, 10));
+        const int64 value(atol(token.c_str())); // maybe not really 64bit as atoll is but exists without c++11
+        const uint64 uvalue(strtoul(token.c_str(), nullptr, 10));
 #else
-        const int64 value(atoll(start));
-        const uint64 uvalue(strtoull(start, nullptr, 10));
+        const int64 value(atoll(token.c_str()));
+        const uint64 uvalue(strtoull(token.c_str(), nullptr, 10));
 #endif
         *integer = ValueAllocator::allocPrimData(integerType);
         switch (integerType) {
@@ -761,23 +764,24 @@ char *OpenDDLParser::parseFloatingLiteral(char *in, char *end, Value **floating,
         return in;
     }
 
-    if (isNumeric(*start)) {
-        ok = true;
-    } else {
-        if (*start == '-') {
-            if (isNumeric(*(start + 1))) {
-                ok = true;
-            }
+    if (start != end) {
+        if (isNumeric(*start)) {
+            ok = true;
+        } else if (*start == '-' && start + 1 != end && isNumeric(*(start + 1))) {
+            ok = true;
         }
     }
 
     if (ok) {
+        // The buffer is not NUL-terminated, so convert a bounded copy of the
+        // token instead of letting atof read past the end.
+        const std::string token(start, in);
         if (floatType == Value::ValueType::ddl_double) {
-            const double value(atof(start));
+            const double value(atof(token.c_str()));
             *floating = ValueAllocator::allocPrimData(Value::ValueType::ddl_double);
             (*floating)->setDouble(value);
         } else {
-            const float value((float)atof(start));
+            const auto value = static_cast<float>(atof(token.c_str()));
             *floating = ValueAllocator::allocPrimData(Value::ValueType::ddl_float);
             (*floating)->setFloat(value);
         }
@@ -795,10 +799,10 @@ char *OpenDDLParser::parseStringLiteral(char *in, char *end, Value **stringData)
     in = lookForNextToken(in, end);
     size_t len(0);
     char *start(in);
-    if (*start == '\"') {
+    if (start != end && *start == '\"') {
         ++start;
         ++in;
-        while (*in != '\"' && in != end) {
+        while (in != end && *in != '\"') {
             ++in;
             ++len;
         }
@@ -806,7 +810,9 @@ char *OpenDDLParser::parseStringLiteral(char *in, char *end, Value **stringData)
         *stringData = ValueAllocator::allocPrimData(Value::ValueType::ddl_string, len);
         ::strncpy((char *)(*stringData)->m_data, start, len);
         (*stringData)->m_data[len] = '\0';
-        ++in;
+        if (in != end) {
+            ++in; // skip the closing quote
+        }
     }
 
     return in;
@@ -816,6 +822,9 @@ static void createPropertyWithData(Text *id, Value *primData, Property **prop) {
     if (nullptr != primData) {
         (*prop) = new Property(id);
         (*prop)->m_value = primData;
+    } else {
+        // No value was parsed, so no property takes ownership of the id.
+        delete id;
     }
 }
 
@@ -896,7 +905,7 @@ char *OpenDDLParser::parseProperty(char *in, char *end, Property **prop) {
             } else if (isFloat(in, end)) {
                 in = parseFloatingLiteral(in, end, &primData);
                 createPropertyWithData(id, primData, prop);
-            } else if (isStringLiteral(*in)) { // string data
+            } else if (in != end && isStringLiteral(*in)) { // string data
                 in = parseStringLiteral(in, end, &primData);
                 createPropertyWithData(id, primData, prop);
             } else { // reference data
@@ -906,6 +915,8 @@ char *OpenDDLParser::parseProperty(char *in, char *end, Property **prop) {
                     Reference *ref = new Reference(names.size(), &names[0]);
                     (*prop) = new Property(id);
                     (*prop)->m_ref = ref;
+                } else {
+                    delete id;
                 }
             }
         } else {
@@ -928,6 +939,7 @@ char *OpenDDLParser::parseDataList(char *in, char *end, Value::ValueType type, V
     if (in != end && *in == '{') {
         ++in;
         Value *current(nullptr), *prev(nullptr);
+        Reference *ownRef(nullptr); // reference created by this call, if any
         while (in != end && '}' != *in) {
             current = nullptr;
             in = lookForNextToken(in, end);
@@ -935,8 +947,11 @@ char *OpenDDLParser::parseDataList(char *in, char *end, Value::ValueType type, V
                 std::vector<Name *> names;
                 in = parseReference(in, end, names);
                 if (!names.empty()) {
-                    Reference *ref = new Reference(names.size(), &names[0]);
-                    *refs = ref;
+                    // A later reference list replaces an earlier one, e.g.
+                    // "{$x $y}"; free the one being replaced.
+                    delete ownRef;
+                    ownRef = new Reference(names.size(), &names[0]);
+                    *refs = ownRef;
                     numRefs = names.size();
                 }
             } else if (Value::ValueType::ddl_none == type) {
@@ -944,7 +959,7 @@ char *OpenDDLParser::parseDataList(char *in, char *end, Value::ValueType type, V
                     in = parseIntegerLiteral(in, end, &current);
                 } else if (isFloat(in, end)) {
                     in = parseFloatingLiteral(in, end, &current);
-                } else if (isStringLiteral(*in)) {
+                } else if (in != end && isStringLiteral(*in)) {
                     in = parseStringLiteral(in, end, &current);
                 } else if (isHexLiteral(in, end)) {
                     in = parseHexaLiteral(in, end, &current);
@@ -1020,7 +1035,7 @@ char *OpenDDLParser::parseDataArrayList(char *in, char *end, Value::ValueType ty
     }
 
     in = lookForNextToken(in, end);
-    if (*in == Grammar::OpenBracketToken[0]) {
+    if (in != end && *in == Grammar::OpenBracketToken[0]) {
         ++in;
         Value *currentValue(nullptr);
         Reference *refs(nullptr);
@@ -1042,9 +1057,11 @@ char *OpenDDLParser::parseDataArrayList(char *in, char *end, Value::ValueType ty
                     }
                 }
             }
-        } while (Grammar::CommaSeparator[0] == *in && in != end);
+        } while (in != end && Grammar::CommaSeparator[0] == *in);
         in = lookForNextToken(in, end);
-        ++in;
+        if (in != end) {
+            ++in;
+        }
     }
 
     return in;

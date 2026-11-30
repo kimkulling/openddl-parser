@@ -330,7 +330,9 @@ inline bool isNumeric(const T in) {
 
 template <class T>
 inline bool isNotEndOfToken(T *in, T *end) {
-    return ('}' != *in && ',' != *in && !isSpace(*in) && ')' != *in && in != end);
+    /* in != end must be checked first: short-circuit evaluation otherwise
+     * dereferences *in below even when in == end. */
+    return (in != end && '}' != *in && ',' != *in && !isSpace(*in) && ')' != *in);
 }
 
 template <class T>
@@ -376,7 +378,7 @@ inline bool isFloat(T *in, T *end) {
     }
 
     // check for 1<.>0f
-    if (*in == '.') {
+    if (in != end && *in == '.') {
         ++in;
     } else {
         return false;
@@ -406,7 +408,7 @@ inline bool isStringLiteral(const T in) {
 
 template <class T>
 inline bool isHexLiteral(T *in, T *end) {
-    if (*in == '0') {
+    if (in != end && *in == '0') {
         if (in + 1 != end) {
             if (*(in + 1) == 'x' || *(in + 1) == 'X') {
                 return true;
@@ -464,20 +466,15 @@ inline int hex2Decimal(char in) {
 
 template <class T>
 inline bool isComment(T *in, T *end) {
-    if (*in == '/') {
-        if (in + 1 != end) {
-            if (*(in + 1) == '/') {
-                char *drive((in + 2));
-                if ((isUpperCase<T>(*drive) || isLowerCase<T>(*drive)) && *(drive + 1) == '/') {
-                    return false;
-                } else {
-                    return true;
-                }
-            }
-        }
+    if (in == end || in + 1 == end || *in != '/' || *(in + 1) != '/') {
+        return false;
     }
 
-    return false;
+    // "//" followed by a drive letter and '/' (e.g. "//C/") is not a comment.
+    T *drive(in + 2);
+    const bool isDrivePath = drive != end && drive + 1 != end &&
+            (isUpperCase<T>(*drive) || isLowerCase<T>(*drive)) && *(drive + 1) == '/';
+    return !isDrivePath;
 }
 
 template <class T>
