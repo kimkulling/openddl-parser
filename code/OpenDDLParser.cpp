@@ -767,10 +767,8 @@ char *OpenDDLParser::parseFloatingLiteral(char *in, char *end, Value **floating,
     if (start != end) {
         if (isNumeric(*start)) {
             ok = true;
-        } else if (*start == '-') {
-            if (start + 1 != end && isNumeric(*(start + 1))) {
-                ok = true;
-            }
+        } else if (*start == '-' && start + 1 != end && isNumeric(*(start + 1))) {
+            ok = true;
         }
     }
 
@@ -783,7 +781,7 @@ char *OpenDDLParser::parseFloatingLiteral(char *in, char *end, Value **floating,
             *floating = ValueAllocator::allocPrimData(Value::ValueType::ddl_double);
             (*floating)->setDouble(value);
         } else {
-            const float value((float)atof(token.c_str()));
+            const auto value = static_cast<float>(atof(token.c_str()));
             *floating = ValueAllocator::allocPrimData(Value::ValueType::ddl_float);
             (*floating)->setFloat(value);
         }
@@ -824,6 +822,9 @@ static void createPropertyWithData(Text *id, Value *primData, Property **prop) {
     if (nullptr != primData) {
         (*prop) = new Property(id);
         (*prop)->m_value = primData;
+    } else {
+        // No value was parsed, so no property takes ownership of the id.
+        delete id;
     }
 }
 
@@ -938,6 +939,7 @@ char *OpenDDLParser::parseDataList(char *in, char *end, Value::ValueType type, V
     if (in != end && *in == '{') {
         ++in;
         Value *current(nullptr), *prev(nullptr);
+        Reference *ownRef(nullptr); // reference created by this call, if any
         while (in != end && '}' != *in) {
             current = nullptr;
             in = lookForNextToken(in, end);
@@ -945,8 +947,11 @@ char *OpenDDLParser::parseDataList(char *in, char *end, Value::ValueType type, V
                 std::vector<Name *> names;
                 in = parseReference(in, end, names);
                 if (!names.empty()) {
-                    Reference *ref = new Reference(names.size(), &names[0]);
-                    *refs = ref;
+                    // A later reference list replaces an earlier one, e.g.
+                    // "{$x $y}"; free the one being replaced.
+                    delete ownRef;
+                    ownRef = new Reference(names.size(), &names[0]);
+                    *refs = ownRef;
                     numRefs = names.size();
                 }
             } else if (Value::ValueType::ddl_none == type) {

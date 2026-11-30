@@ -27,6 +27,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #include <openddlparser/Value.h>
 #include "UnitTestCommon.h"
 
+#include <memory>
+#include <string>
+#include <vector>
+
 BEGIN_ODDLPARSER_NS
 
 class OpenDDLDefectsTest : public testing::Test {
@@ -298,27 +302,30 @@ TEST_F( OpenDDLDefectsTest, invalid_normalizing ) {
 // Literals that end exactly at the end of an unterminated buffer must be
 // converted without reading past it, and keep their value.
 TEST_F( OpenDDLDefectsTest, LiteralAtEndOfBufferIsBounded ) {
-    std::vector<char> intToken{ '1', '2' };
+    // Exact-size buffers with no terminator, so ASan flags any read past the end.
+    std::unique_ptr<char[]> intToken( new char[2]{ '1', '2' } );
+    char *intEnd = intToken.get() + 2;
     Value *data = nullptr;
-    char *in = OpenDDLParser::parseIntegerLiteral( intToken.data(), intToken.data() + intToken.size(), &data );
-    ASSERT_NE( nullptr, data );
-    EXPECT_EQ( intToken.data() + intToken.size(), in );
-    EXPECT_EQ( 12, data->getInt32() );
-    delete data;
+    char *in = OpenDDLParser::parseIntegerLiteral( intToken.get(), intEnd, &data );
+    std::unique_ptr<Value> intValue( data );
+    ASSERT_NE( nullptr, intValue );
+    EXPECT_EQ( intEnd, in );
+    EXPECT_EQ( 12, intValue->getInt32() );
 
-    std::vector<char> floatToken{ '-', '2', '.', '5' };
+    std::unique_ptr<char[]> floatToken( new char[4]{ '-', '2', '.', '5' } );
+    char *floatEnd = floatToken.get() + 4;
     data = nullptr;
-    in = OpenDDLParser::parseFloatingLiteral( floatToken.data(), floatToken.data() + floatToken.size(), &data );
-    ASSERT_NE( nullptr, data );
-    EXPECT_EQ( floatToken.data() + floatToken.size(), in );
-    EXPECT_EQ( -2.5f, data->getFloat() );
-    delete data;
+    in = OpenDDLParser::parseFloatingLiteral( floatToken.get(), floatEnd, &data );
+    std::unique_ptr<Value> floatValue( data );
+    ASSERT_NE( nullptr, floatValue );
+    EXPECT_EQ( floatEnd, in );
+    EXPECT_EQ( -2.5f, floatValue->getFloat() );
 }
 
 // Truncated documents must not read past the end of the parser's buffer.
 // Run under AddressSanitizer to catch a regression.
 TEST_F( OpenDDLDefectsTest, TruncatedInputDoesNotReadPastEnd ) {
-    const char *inputs[] = {
+    const std::vector<std::string> inputs = {
         "a{int32{1,2",
         "Metric { int32 {12",
         "a{int32{-",
@@ -333,9 +340,12 @@ TEST_F( OpenDDLDefectsTest, TruncatedInputDoesNotReadPastEnd ) {
         "a(k=\"v",
         "a //",
         "a //C",
+        // Inputs that used to leak (checked by LeakSanitizer).
+        "a(k = .5){}",
+        "a{ref{$x $y}}",
     };
-    for ( const char *input : inputs ) {
-        OpenDDLParser myParser( input, strlen( input ) );
+    for ( const std::string &input : inputs ) {
+        OpenDDLParser myParser( input.c_str(), input.size() );
         myParser.parse();
     }
 }

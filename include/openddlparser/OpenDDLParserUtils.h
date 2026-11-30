@@ -466,21 +466,15 @@ inline int hex2Decimal(char in) {
 
 template <class T>
 inline bool isComment(T *in, T *end) {
-    if (in != end && *in == '/') {
-        if (in + 1 != end) {
-            if (*(in + 1) == '/') {
-                char *drive((in + 2));
-                if (drive != end && drive + 1 != end &&
-                        (isUpperCase<T>(*drive) || isLowerCase<T>(*drive)) && *(drive + 1) == '/') {
-                    return false;
-                } else {
-                    return true;
-                }
-            }
-        }
+    if (in == end || in + 1 == end || *in != '/' || *(in + 1) != '/') {
+        return false;
     }
 
-    return false;
+    // "//" followed by a drive letter and '/' (e.g. "//C/") is not a comment.
+    T *drive(in + 2);
+    const bool isDrivePath = drive != end && drive + 1 != end &&
+            (isUpperCase<T>(*drive) || isLowerCase<T>(*drive)) && *(drive + 1) == '/';
+    return !isDrivePath;
 }
 
 template <class T>
