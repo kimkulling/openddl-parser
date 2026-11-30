@@ -290,8 +290,9 @@ char *OpenDDLParser::parseHeader(char *in, char *end) {
         if (nullptr != name && nullptr != node && nullptr != name->m_id->m_buffer) {
             const std::string nodeName(name->m_id->m_buffer);
             node->setName(nodeName);
-            delete name;
         }
+        // The node keeps a copy of the name, so free it whether or not it was used.
+        delete name;
 
         Property *first{nullptr};
         in = lookForNextToken(in, end);
