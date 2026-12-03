@@ -851,4 +851,25 @@ TEST_F(OpenDDLParserTest, validateTest) {
     EXPECT_TRUE(result);
 }
 
+// The header name is copied into the node and must be freed afterwards, also
+// when it is not used (an empty name like "${" used to leak; LeakSanitizer
+// reports a regression).
+TEST_F(OpenDDLParserTest, parseHeaderFreesNameTest) {
+    const std::string named("Node $node1 { float { 1.0 } }");
+    OpenDDLParser namedParser(named.c_str(), named.size());
+    EXPECT_TRUE(namedParser.parse());
+    DDLNode *root = namedParser.getRoot();
+    ASSERT_NE(nullptr, root);
+    ASSERT_EQ(1U, root->getChildNodeList().size());
+    EXPECT_EQ("node1", root->getChildNodeList()[0]->getName());
+
+    const std::string emptyName("Node ${ float { 1.0 } }");
+    OpenDDLParser emptyNameParser(emptyName.c_str(), emptyName.size());
+    EXPECT_TRUE(emptyNameParser.parse());
+    root = emptyNameParser.getRoot();
+    ASSERT_NE(nullptr, root);
+    ASSERT_EQ(1U, root->getChildNodeList().size());
+    EXPECT_EQ("", root->getChildNodeList()[0]->getName());
+}
+
 END_ODDLPARSER_NS
