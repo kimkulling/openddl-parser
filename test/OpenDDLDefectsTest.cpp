@@ -28,6 +28,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 #include <cstring>
 #include <memory>
+#include <string>
 #include <vector>
 #include "UnitTestCommon.h"
 
@@ -473,6 +474,61 @@ TEST_F(OpenDDLDefectsTest, parse_structureEndsAfterItsType_noReadPastEnd) {
     std::vector<char> buffer = exactBuffer("Metric { float");
     OpenDDLParser myParser(buffer.data(), buffer.size());
     myParser.parse(); // the result is not checked: the input is incomplete; it must not be read past its end
+}
+
+// Collects the keys of the properties of the first node a parse made.
+static std::vector<std::string> firstNodePropertyKeys(OpenDDLParser &parser) {
+    std::vector<std::string> keys;
+    Context *ctx = parser.getContext();
+    if (nullptr == ctx || nullptr == ctx->m_root || ctx->m_root->getChildNodeList().empty()) {
+        return keys;
+    }
+    for (Property *prop = ctx->m_root->getChildNodeList()[0]->getProperties(); nullptr != prop; prop = prop->m_next) {
+        keys.push_back(nullptr != prop->m_key ? std::string(prop->m_key->m_buffer) : std::string());
+    }
+    return keys;
+}
+
+TEST_F(OpenDDLDefectsTest, parse_severalProperties_allAreKept) {
+    std::vector<char> buffer = exactBuffer("Metric (a = 1, b = 2) { float { 1 } }");
+    OpenDDLParser myParser(buffer.data(), buffer.size());
+    ASSERT_TRUE(myParser.parse());
+    const std::vector<std::string> keys = firstNodePropertyKeys(myParser);
+    ASSERT_EQ(2u, keys.size());
+    EXPECT_EQ("a", keys[0]);
+    EXPECT_EQ("b", keys[1]);
+    Property *second = myParser.getContext()->m_root->getChildNodeList()[0]->getProperties()->m_next;
+    ASSERT_NE(nullptr, second->m_value);
+    EXPECT_EQ(2, second->m_value->getInt32());
+}
+
+TEST_F(OpenDDLDefectsTest, parse_threePropertiesOverLines_allAreKept) {
+    std::vector<char> buffer = exactBuffer("Metric (a = 1 ,\n b = \"x\",\n c = 3.5) { float { 1 } }");
+    OpenDDLParser myParser(buffer.data(), buffer.size());
+    ASSERT_TRUE(myParser.parse());
+    const std::vector<std::string> keys = firstNodePropertyKeys(myParser);
+    ASSERT_EQ(3u, keys.size());
+    EXPECT_EQ("a", keys[0]);
+    EXPECT_EQ("b", keys[1]);
+    EXPECT_EQ("c", keys[2]);
+}
+
+TEST_F(OpenDDLDefectsTest, parse_propertiesWithoutComma_fails) {
+    std::vector<char> buffer = exactBuffer("Metric (a = 1 b = 2) { float { 1 } }");
+    OpenDDLParser myParser(buffer.data(), buffer.size());
+    EXPECT_FALSE(myParser.parse());
+}
+
+TEST_F(OpenDDLDefectsTest, parse_inputEndsInsideAPropertyString_failsWithoutReadingPastEnd) {
+    std::vector<char> buffer = exactBuffer("Node (key = \"abc");
+    OpenDDLParser myParser(buffer.data(), buffer.size());
+    EXPECT_FALSE(myParser.parse());
+}
+
+TEST_F(OpenDDLDefectsTest, parse_propertyListNotClosed_fails) {
+    std::vector<char> buffer = exactBuffer("Node (key = 1");
+    OpenDDLParser myParser(buffer.data(), buffer.size());
+    EXPECT_FALSE(myParser.parse());
 }
 
 END_ODDLPARSER_NS

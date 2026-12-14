@@ -298,21 +298,12 @@ char *OpenDDLParser::parseHeader(char *in, char *end) {
         in = lookForNextToken(in, end);
         if (in != end && *in == Grammar::OpenPropertyToken[0]) {
             in++;
-            Property *prop{nullptr};
             Property *prev{nullptr};
+            in = lookForNextToken(in, end);
             while (in != end && *in != Grammar::ClosePropertyToken[0]) {
+                Property *prop{nullptr};
                 in = OpenDDLParser::parseProperty(in, end, &prop);
-                in = lookForNextToken(in, end);
-                if(in == end) {
-                    break;
-                }
-
-                if (*in != Grammar::CommaSeparator[0] && *in != Grammar::ClosePropertyToken[0]) {
-                    logInvalidTokenError(std::string(in, end), Grammar::ClosePropertyToken, m_logCallback);
-                    return nullptr;
-                }
-
-                if (nullptr != prop && *in != Grammar::CommaSeparator[0]) {
+                if (nullptr != prop) {
                     if (nullptr == first) {
                         first = prop;
                     }
@@ -321,15 +312,35 @@ char *OpenDDLParser::parseHeader(char *in, char *end) {
                     }
                     prev = prop;
                 }
+
+                // a property is followed by a comma or by the end of the list (lookForNextToken would skip the comma)
+                while (in != end && (isSpace(*in) || isNewLine(*in))) {
+                    ++in;
+                }
+                if (in != end && *in == Grammar::CommaSeparator[0]) {
+                    in = lookForNextToken(in + 1, end);
+                } else if (in != end && *in != Grammar::ClosePropertyToken[0]) {
+                    logInvalidTokenError(std::string(in, end), Grammar::ClosePropertyToken, m_logCallback);
+                    delete first;
+                    return nullptr;
+                }
             }
-            if(in != end) {
-                ++in;
+            if (in == end) {
+                // the property list is not closed, e.g. the input ends inside a property's string
+                logInvalidTokenError(std::string(in, end), Grammar::ClosePropertyToken, m_logCallback);
+                delete first;
+                return nullptr;
             }
+            ++in;
         }
 
         // set the properties
-        if (nullptr != first && nullptr != node) {
-            node->setProperties(first);
+        if (nullptr != first) {
+            if (nullptr != node) {
+                node->setProperties(first);
+            } else {
+                delete first;
+            }
         }
     }
 
