@@ -61,6 +61,10 @@ TEST_F(DDLNodeTest, attach_detach_parent_Test) {
     myChild->detachParent();
     myParent->detachParent();
     myParent->attachParent(nullptr);
+
+    // detached from each other, so each is deleted on its own
+    delete myChild;
+    delete myParent;
 }
 
 TEST_F(DDLNodeTest, accessTypeTest) {

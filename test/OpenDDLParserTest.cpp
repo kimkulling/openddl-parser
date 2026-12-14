@@ -646,13 +646,14 @@ TEST_F(OpenDDLParserTest, parseDataListTest) {
         "string2"
     };
     size_t i(0);
+    Value *const first = data; // the loop below moves 'data' to the end of the list
     while (nullptr != data) {
         const int res(strncmp(expStrings[i].c_str(), (char *)data->m_data, data->m_size));
         EXPECT_EQ(0, res);
         data = data->m_next;
         i++;
     }
-    registerValueForDeletion(data);
+    registerValueForDeletion(first);
     delete refs;
 }
 

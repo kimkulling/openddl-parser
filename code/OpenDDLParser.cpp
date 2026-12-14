@@ -24,6 +24,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #include <openddlparser/OpenDDLParser.h>
 
 #include <math.h>
+#include <string>
 #include <algorithm>
 #include <cassert>
 #include <iostream>
@@ -290,28 +291,19 @@ char *OpenDDLParser::parseHeader(char *in, char *end) {
         if (nullptr != name && nullptr != node && nullptr != name->m_id->m_buffer) {
             const std::string nodeName(name->m_id->m_buffer);
             node->setName(nodeName);
-            delete name;
         }
+        delete name;
 
         Property *first{nullptr};
         in = lookForNextToken(in, end);
         if (in != end && *in == Grammar::OpenPropertyToken[0]) {
             in++;
-            Property *prop{nullptr};
             Property *prev{nullptr};
+            in = lookForNextToken(in, end);
             while (in != end && *in != Grammar::ClosePropertyToken[0]) {
+                Property *prop{nullptr};
                 in = OpenDDLParser::parseProperty(in, end, &prop);
-                in = lookForNextToken(in, end);
-                if(in == end) {
-                    break;
-                }
-
-                if (*in != Grammar::CommaSeparator[0] && *in != Grammar::ClosePropertyToken[0]) {
-                    logInvalidTokenError(std::string(in, end), Grammar::ClosePropertyToken, m_logCallback);
-                    return nullptr;
-                }
-
-                if (nullptr != prop && *in != Grammar::CommaSeparator[0]) {
+                if (nullptr != prop) {
                     if (nullptr == first) {
                         first = prop;
                     }
@@ -320,15 +312,35 @@ char *OpenDDLParser::parseHeader(char *in, char *end) {
                     }
                     prev = prop;
                 }
+
+                // a property is followed by a comma or by the end of the list (lookForNextToken would skip the comma)
+                while (in != end && (isSpace(*in) || isNewLine(*in))) {
+                    ++in;
+                }
+                if (in != end && *in == Grammar::CommaSeparator[0]) {
+                    in = lookForNextToken(in + 1, end);
+                } else if (in != end && *in != Grammar::ClosePropertyToken[0]) {
+                    logInvalidTokenError(std::string(in, end), Grammar::ClosePropertyToken, m_logCallback);
+                    delete first;
+                    return nullptr;
+                }
             }
-            if(in != end) {
-                ++in;
+            if (in == end) {
+                // the property list is not closed, e.g. the input ends inside a property's string
+                logInvalidTokenError(std::string(in, end), Grammar::ClosePropertyToken, m_logCallback);
+                delete first;
+                return nullptr;
             }
+            ++in;
         }
 
         // set the properties
-        if (nullptr != first && nullptr != node) {
-            node->setProperties(first);
+        if (nullptr != first) {
+            if (nullptr != node) {
+                node->setProperties(first);
+            } else {
+                delete first;
+            }
         }
     }
 
@@ -406,7 +418,7 @@ char *OpenDDLParser::parseStructureBody(char *in, char *end, bool &error) {
     if (Value::ValueType::ddl_none != type) {
         // parse a primitive data type
         in = lookForNextToken(in, end);
-        if (*in == Grammar::OpenBracketToken[0]) {
+        if (in != end && *in == Grammar::OpenBracketToken[0]) {
             Reference *refs(nullptr);
             DataArrayList *dtArrayList(nullptr);
             Value *values(nullptr);
@@ -518,7 +530,7 @@ char *OpenDDLParser::parseName(char *in, char *end, Name **name) {
 
     // ignore blanks
     in = lookForNextToken(in, end);
-    if (*in != '$' && *in != '%') {
+    if (in == end || (*in != '$' && *in != '%')) {
         return in;
     }
 
@@ -599,6 +611,10 @@ char *OpenDDLParser::parsePrimitiveDataType(char *in, char *end, Value::ValueTyp
     } else {
         in += prim_len;
     }
+    if (in >= end) {
+        len = 1;
+        return in;
+    }
 
     bool ok(true);
     if (*in == Grammar::OpenArrayToken[0]) {
@@ -606,13 +622,13 @@ char *OpenDDLParser::parsePrimitiveDataType(char *in, char *end, Value::ValueTyp
         ++in;
         char *start(in);
         while (in != end) {
-            ++in;
             if (*in == Grammar::CloseArrayToken[0]) {
                 len = ::atoi(start);
                 ok = true;
                 ++in;
                 break;
             }
+            ++in;
         }
     } else {
         len = 1;
@@ -663,7 +679,7 @@ char *OpenDDLParser::parseBooleanLiteral(char *in, char *end, Value **boolean) {
     char *start(in);
 
     size_t len(0);
-    while (!isSeparator(*in) && in != end) {
+    while (in != end && !isSeparator(*in)) {
         ++in;
         ++len;
     }
@@ -696,17 +712,19 @@ char *OpenDDLParser::parseIntegerLiteral(char *in, char *end, Value **integer, V
 
     in = lookForNextToken(in, end);
     char *start(in);
-    while (!isSeparator(*in) && in != end) {
+    while (in != end && !isSeparator(*in)) {
         ++in;
     }
 
-    if (isNumeric(*start)) {
+    if (start != in && isNumeric(*start)) {
+        // convert a terminated copy of the token: the input need not be terminated at 'end'
+        const std::string token(start, in);
 #ifdef OPENDDL_NO_USE_CPP11
-        const int64 value(atol(start)); // maybe not really 64bit as atoll is but exists without c++11
-        const uint64 uvalue(strtoul(start, nullptr, 10));
+        const int64 value(atol(token.c_str())); // maybe not really 64bit as atoll is but exists without c++11
+        const uint64 uvalue(strtoul(token.c_str(), nullptr, 10));
 #else
-        const int64 value(atoll(start));
-        const uint64 uvalue(strtoull(start, nullptr, 10));
+        const int64 value(atoll(token.c_str()));
+        const uint64 uvalue(strtoull(token.c_str(), nullptr, 10));
 #endif
         *integer = ValueAllocator::allocPrimData(integerType);
         switch (integerType) {
@@ -761,23 +779,24 @@ char *OpenDDLParser::parseFloatingLiteral(char *in, char *end, Value **floating,
         return in;
     }
 
+    if (start == in) {
+        return in;
+    }
     if (isNumeric(*start)) {
         ok = true;
-    } else {
-        if (*start == '-') {
-            if (isNumeric(*(start + 1))) {
-                ok = true;
-            }
-        }
+    } else if (*start == '-' && start + 1 != in && isNumeric(*(start + 1))) {
+        ok = true;
     }
 
     if (ok) {
+        // convert a terminated copy of the token: the input need not be terminated at 'end'
+        const std::string token(start, in);
         if (floatType == Value::ValueType::ddl_double) {
-            const double value(atof(start));
+            const auto value = atof(token.c_str());
             *floating = ValueAllocator::allocPrimData(Value::ValueType::ddl_double);
             (*floating)->setDouble(value);
         } else {
-            const float value((float)atof(start));
+            const auto value = static_cast<float>(atof(token.c_str()));
             *floating = ValueAllocator::allocPrimData(Value::ValueType::ddl_float);
             (*floating)->setFloat(value);
         }
@@ -795,12 +814,15 @@ char *OpenDDLParser::parseStringLiteral(char *in, char *end, Value **stringData)
     in = lookForNextToken(in, end);
     size_t len(0);
     char *start(in);
-    if (*start == '\"') {
+    if (start != end && *start == '\"') {
         ++start;
         ++in;
-        while (*in != '\"' && in != end) {
+        while (in != end && *in != '\"') {
             ++in;
             ++len;
+        }
+        if (in == end) {
+            return in;
         }
 
         *stringData = ValueAllocator::allocPrimData(Value::ValueType::ddl_string, len);
@@ -826,12 +848,12 @@ char *OpenDDLParser::parseHexaLiteral(char *in, char *end, Value **data) {
     }
 
     in = lookForNextToken(in, end);
-    if (*in != '0') {
+    if (in == end || *in != '0') {
         return in;
     }
 
     ++in;
-    if (*in != 'x' && *in != 'X') {
+    if (in == end || (*in != 'x' && *in != 'X')) {
         return in;
     }
 
@@ -839,7 +861,7 @@ char *OpenDDLParser::parseHexaLiteral(char *in, char *end, Value **data) {
     bool ok(true);
     char *start(in);
     int pos(0);
-    while (!isSeparator(*in) && in != end) {
+    while (in != end && !isSeparator(*in)) {
         if ((*in < '0' && *in > '9') || (*in < 'a' && *in > 'f') || (*in < 'A' && *in > 'F')) {
             ok = false;
             break;
@@ -907,6 +929,10 @@ char *OpenDDLParser::parseProperty(char *in, char *end, Property **prop) {
                     (*prop) = new Property(id);
                     (*prop)->m_ref = ref;
                 }
+            }
+            if (nullptr == *prop) {
+                // no property was made (no value, or a reference without names), so nothing owns the identifier
+                delete id;
             }
         } else {
             delete id;
@@ -1020,7 +1046,7 @@ char *OpenDDLParser::parseDataArrayList(char *in, char *end, Value::ValueType ty
     }
 
     in = lookForNextToken(in, end);
-    if (*in == Grammar::OpenBracketToken[0]) {
+    if (in != end && *in == Grammar::OpenBracketToken[0]) {
         ++in;
         Value *currentValue(nullptr);
         Reference *refs(nullptr);
@@ -1042,9 +1068,11 @@ char *OpenDDLParser::parseDataArrayList(char *in, char *end, Value::ValueType ty
                     }
                 }
             }
-        } while (Grammar::CommaSeparator[0] == *in && in != end);
+        } while (in != end && Grammar::CommaSeparator[0] == *in);
         in = lookForNextToken(in, end);
-        ++in;
+        if (in != end) {
+            ++in;
+        }
     }
 
     return in;
