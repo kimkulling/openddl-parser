@@ -773,23 +773,19 @@ char *OpenDDLParser::parseFloatingLiteral(char *in, char *end, Value **floating,
     }
     if (isNumeric(*start)) {
         ok = true;
-    } else {
-        if (*start == '-') {
-            if (start + 1 != in && isNumeric(*(start + 1))) {
-                ok = true;
-            }
-        }
+    } else if (*start == '-' && start + 1 != in && isNumeric(*(start + 1))) {
+        ok = true;
     }
 
     if (ok) {
         // convert a terminated copy of the token: the input need not be terminated at 'end'
         const std::string token(start, in);
         if (floatType == Value::ValueType::ddl_double) {
-            const double value(atof(token.c_str()));
+            const auto value = atof(token.c_str());
             *floating = ValueAllocator::allocPrimData(Value::ValueType::ddl_double);
             (*floating)->setDouble(value);
         } else {
-            const float value((float)atof(token.c_str()));
+            const auto value = static_cast<float>(atof(token.c_str()));
             *floating = ValueAllocator::allocPrimData(Value::ValueType::ddl_float);
             (*floating)->setFloat(value);
         }
