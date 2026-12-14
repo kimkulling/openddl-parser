@@ -27,6 +27,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #include <openddlparser/Value.h>
 
 #include <cstring>
+#include <memory>
 #include <vector>
 #include "UnitTestCommon.h"
 
@@ -301,8 +302,9 @@ TEST_F( OpenDDLDefectsTest, invalid_normalizing ) {
 // The inputs below end exactly at the end of a heap buffer of their own length (no terminating character), so any
 // read of '*end' is a heap buffer overflow, which AddressSanitizer reports (e.g. in the fuzzing build). The checks
 // also pin down what each function returns at the end of the input.
-static std::vector<char> exactBuffer(const char *text) {
-    return std::vector<char>(text, text + strlen(text));
+template <size_t N>
+static std::vector<char> exactBuffer(const char (&text)[N]) {
+    return std::vector<char>(text, text + N - 1); // the literal without its terminating character
 }
 
 TEST_F(OpenDDLDefectsTest, parsePrimitiveDataType_typeEndsInput_noReadPastEnd) {
@@ -331,10 +333,10 @@ TEST_F(OpenDDLDefectsTest, parseBooleanLiteral_literalEndsInput_noReadPastEnd) {
     char *end = buffer.data() + buffer.size();
     Value *value(nullptr);
     char *in = OpenDDLParser::parseBooleanLiteral(buffer.data(), end, &value);
+    const std::unique_ptr<Value> owner(value);
     EXPECT_EQ(end, in);
     ASSERT_NE(nullptr, value);
     EXPECT_TRUE(value->getBool());
-    delete value;
 }
 
 TEST_F(OpenDDLDefectsTest, parseIntegerLiteral_literalEndsInput_noReadPastEnd) {
@@ -342,10 +344,10 @@ TEST_F(OpenDDLDefectsTest, parseIntegerLiteral_literalEndsInput_noReadPastEnd) {
     char *end = buffer.data() + buffer.size();
     Value *value(nullptr);
     char *in = OpenDDLParser::parseIntegerLiteral(buffer.data(), end, &value, Value::ValueType::ddl_int32);
+    const std::unique_ptr<Value> owner(value);
     EXPECT_EQ(end, in);
     ASSERT_NE(nullptr, value);
     EXPECT_EQ(42, value->getInt32());
-    delete value;
 }
 
 TEST_F(OpenDDLDefectsTest, parseHexaLiteral_zeroEndsInput_noReadPastEnd) {
@@ -362,9 +364,9 @@ TEST_F(OpenDDLDefectsTest, parseHexaLiteral_literalEndsInput_noReadPastEnd) {
     char *end = buffer.data() + buffer.size();
     Value *value(nullptr);
     char *in = OpenDDLParser::parseHexaLiteral(buffer.data(), end, &value);
+    const std::unique_ptr<Value> owner(value);
     EXPECT_EQ(end, in);
     EXPECT_NE(nullptr, value);
-    delete value;
 }
 
 TEST_F(OpenDDLDefectsTest, parseStringLiteral_unterminatedEndsInput_noReadPastEnd) {
@@ -399,10 +401,10 @@ TEST_F(OpenDDLDefectsTest, parseFloatingLiteral_literalEndsInput_noReadPastEnd) 
     char *end = buffer.data() + buffer.size();
     Value *value(nullptr);
     char *in = OpenDDLParser::parseFloatingLiteral(buffer.data(), end, &value, Value::ValueType::ddl_float);
+    const std::unique_ptr<Value> owner(value);
     EXPECT_EQ(end, in);
     ASSERT_NE(nullptr, value);
     EXPECT_EQ(-2.5f, value->getFloat());
-    delete value;
 }
 
 TEST_F(OpenDDLDefectsTest, parseFloatingLiteral_minusEndsInput_noReadPastEnd) {
@@ -421,6 +423,56 @@ TEST_F(OpenDDLDefectsTest, parseFloatingLiteral_whitespaceOnly_noReadPastEnd) {
     char *in = OpenDDLParser::parseFloatingLiteral(buffer.data(), end, &value, Value::ValueType::ddl_float);
     EXPECT_EQ(end, in);
     EXPECT_EQ(nullptr, value);
+}
+
+TEST_F(OpenDDLDefectsTest, parseName_whitespaceOnly_noReadPastEnd) {
+    std::vector<char> buffer = exactBuffer("  ");
+    char *end = buffer.data() + buffer.size();
+    Name *name(nullptr);
+    char *in = OpenDDLParser::parseName(buffer.data(), end, &name);
+    const std::unique_ptr<Name> owner(name);
+    EXPECT_EQ(end, in);
+    EXPECT_EQ(nullptr, name);
+}
+
+TEST_F(OpenDDLDefectsTest, parseDataArrayList_whitespaceOnly_noReadPastEnd) {
+    std::vector<char> buffer = exactBuffer("  ");
+    char *end = buffer.data() + buffer.size();
+    DataArrayList *list(nullptr);
+    char *in = OpenDDLParser::parseDataArrayList(buffer.data(), end, Value::ValueType::ddl_int32, &list);
+    const std::unique_ptr<DataArrayList> owner(list);
+    EXPECT_EQ(end, in);
+    EXPECT_EQ(nullptr, list);
+}
+
+TEST_F(OpenDDLDefectsTest, parseDataArrayList_listEndsInput_noReadPastEnd) {
+    // the list of lists is not closed: the loop condition and the step past the closing bracket must stop at 'end'
+    std::vector<char> buffer = exactBuffer("{{1}");
+    char *end = buffer.data() + buffer.size();
+    DataArrayList *list(nullptr);
+    char *in = OpenDDLParser::parseDataArrayList(buffer.data(), end, Value::ValueType::ddl_int32, &list);
+    const std::unique_ptr<DataArrayList> owner(list);
+    EXPECT_EQ(end, in);
+    ASSERT_NE(nullptr, list);
+    ASSERT_NE(nullptr, list->m_dataList);
+    EXPECT_EQ(1, list->m_dataList->getInt32());
+}
+
+TEST_F(OpenDDLDefectsTest, parseProperty_valueWithoutData_noPropertyAndTheIdentifierIsFreed) {
+    // an unterminated string gives no value, so no property is made; the identifier must not leak (LeakSanitizer)
+    std::vector<char> buffer = exactBuffer("a = \"x");
+    char *end = buffer.data() + buffer.size();
+    Property *prop(nullptr);
+    char *in = OpenDDLParser::parseProperty(buffer.data(), end, &prop);
+    const std::unique_ptr<Property> owner(prop);
+    EXPECT_EQ(end, in);
+    EXPECT_EQ(nullptr, prop);
+}
+
+TEST_F(OpenDDLDefectsTest, parse_structureEndsAfterItsType_noReadPastEnd) {
+    std::vector<char> buffer = exactBuffer("Metric { float");
+    OpenDDLParser myParser(buffer.data(), buffer.size());
+    myParser.parse(); // the result is not checked: the input is incomplete; it must not be read past its end
 }
 
 END_ODDLPARSER_NS

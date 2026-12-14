@@ -407,7 +407,7 @@ char *OpenDDLParser::parseStructureBody(char *in, char *end, bool &error) {
     if (Value::ValueType::ddl_none != type) {
         // parse a primitive data type
         in = lookForNextToken(in, end);
-        if (*in == Grammar::OpenBracketToken[0]) {
+        if (in != end && *in == Grammar::OpenBracketToken[0]) {
             Reference *refs(nullptr);
             DataArrayList *dtArrayList(nullptr);
             Value *values(nullptr);
@@ -519,7 +519,7 @@ char *OpenDDLParser::parseName(char *in, char *end, Name **name) {
 
     // ignore blanks
     in = lookForNextToken(in, end);
-    if (*in != '$' && *in != '%') {
+    if (in == end || (*in != '$' && *in != '%')) {
         return in;
     }
 
@@ -923,6 +923,10 @@ char *OpenDDLParser::parseProperty(char *in, char *end, Property **prop) {
                     (*prop)->m_ref = ref;
                 }
             }
+            if (nullptr == *prop) {
+                // no property was made (no value, or a reference without names), so nothing owns the identifier
+                delete id;
+            }
         } else {
             delete id;
         }
@@ -1035,7 +1039,7 @@ char *OpenDDLParser::parseDataArrayList(char *in, char *end, Value::ValueType ty
     }
 
     in = lookForNextToken(in, end);
-    if (*in == Grammar::OpenBracketToken[0]) {
+    if (in != end && *in == Grammar::OpenBracketToken[0]) {
         ++in;
         Value *currentValue(nullptr);
         Reference *refs(nullptr);
@@ -1057,9 +1061,11 @@ char *OpenDDLParser::parseDataArrayList(char *in, char *end, Value::ValueType ty
                     }
                 }
             }
-        } while (Grammar::CommaSeparator[0] == *in && in != end);
+        } while (in != end && Grammar::CommaSeparator[0] == *in);
         in = lookForNextToken(in, end);
-        ++in;
+        if (in != end) {
+            ++in;
+        }
     }
 
     return in;
